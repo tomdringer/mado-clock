@@ -104,16 +104,11 @@ fn load_system_font() -> Option<fontdue::Font> {
     ])
 }
 
-/// Font with Unicode Miscellaneous Symbols (U+2600–U+26FF) for weather icons.
+/// Bundled Nerd Font for weather icon glyphs (nf-weather, U+E300–U+E3E3), so
+/// icons render the same on every platform without a system symbol font.
 fn load_symbol_font() -> Option<fontdue::Font> {
-    load_font(&[
-        "/System/Library/Fonts/Apple Symbols.ttf",
-        "/System/Library/Fonts/Supplemental/Symbol.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
-        "C:\\Windows\\Fonts\\segoeui.ttf",
-    ])
+    static DATA: &[u8] = include_bytes!("../assets/fonts/HackNerdFontMono-Regular.ttf");
+    fontdue::Font::from_bytes(DATA, fontdue::FontSettings::default()).ok()
 }
 
 // ── Weather ───────────────────────────────────────────────────────────────────
@@ -143,14 +138,14 @@ struct Sv { value: String }
 
 fn weather_icon(code: &str) -> &'static str {
     match code.parse::<u16>().unwrap_or(0) {
-        113                                      => "☀",   // Sunny
-        116                                      => "⛅",  // Partly cloudy
-        119 | 122                                => "☁",   // Cloudy
-        143 | 248 | 260                          => "≋",   // Foggy
-        176 | 263 | 266 | 293..=308              => "☔",  // Rainy
-        179 | 227 | 230 | 323..=338 | 371 | 395 => "❄",   // Snowy
-        182 | 185 | 281 | 284 | 311..=320        => "❆",   // Sleet
-        200 | 386..=395                          => "☈",   // Stormy
+        113                                      => "\u{E30D}", // Sunny
+        116                                      => "\u{E302}", // Partly cloudy
+        119 | 122                                => "\u{E312}", // Cloudy
+        143 | 248 | 260                          => "\u{E313}", // Foggy
+        176 | 263 | 266 | 293..=308              => "\u{E318}", // Rainy
+        179 | 227 | 230 | 323..=338 | 371 | 395 => "\u{E31A}", // Snowy
+        182 | 185 | 281 | 284 | 311..=320        => "\u{E3AD}", // Sleet
+        200 | 386..=395                          => "\u{E31D}", // Stormy
         _                                        => "~",
     }
 }
@@ -312,7 +307,7 @@ fn main() {
 
         let time_size  = (w as f32 * 0.18).clamp(22.0, 54.0);
         let sub_size   = (w as f32 * 0.085).clamp(10.0, 18.0);
-        let icon_size  = (w as f32 * 0.24).clamp(28.0, 48.0); // 2× previous
+        let icon_size  = (w as f32 * 0.40).clamp(44.0, 80.0); // Mono Nerd glyphs are narrow
 
         let mut canvas = Canvas::new(w, h);
 
@@ -326,13 +321,13 @@ fn main() {
 
         if let Some(ref wx) = *weather.lock().unwrap() {
             // Big icon — centred
-            let icon_y = date_y + (sub_size * 2.8) as usize;
+            let icon_y = date_y + (sub_size * 1.9 + icon_size * 0.5) as usize;
             if let Some(ref sf) = sym_font {
                 canvas.text_centered(sf, wx.icon, icon_size, icon_y, DATE);
             }
 
             // Temp below icon — centred
-            let temp_y = icon_y + (icon_size * 0.3) as usize + sub_size as usize;
+            let temp_y = icon_y + (sub_size * 1.5) as usize;
             canvas.text_centered(&font, &wx.temp, sub_size, temp_y, DATE);
 
             // Location — centred, dimmer
