@@ -424,16 +424,33 @@ fn layout_with(cols: usize, rows: usize, time: &str, date: &str,
 
 // ── Drawing ───────────────────────────────────────────────────────────────────
 
-fn draw(out: &mut impl Write, frame: &Frame) -> io::Result<()> {
+/// Clear attributes and colours. A reset clears the background too, so put
+/// the configured one back.
+fn reset(out: &mut impl Write, bg: Option<style::Color>) -> io::Result<()> {
+    queue!(out, style::SetAttribute(style::Attribute::Reset), style::ResetColor)?;
+    if let Some(c) = bg { queue!(out, style::SetBackgroundColor(c))?; }
+    Ok(())
+}
+
+fn draw(out: &mut impl Write, frame: &Frame, cols: u16, bg: Option<style::Color>) -> io::Result<()> {
+    reset(out, bg)?;
     queue!(out, terminal::Clear(terminal::ClearType::All))?;
+    if bg.is_some() {
+        // Paint every cell, rather than relying on the clear to use the colour.
+        let blank = " ".repeat(cols as usize);
+        let (_, rows) = terminal::size().unwrap_or((cols, frame.len() as u16));
+        for row in 0..rows.max(frame.len() as u16) {
+            queue!(out, cursor::MoveTo(0, row), style::Print(&blank))?;
+        }
+    }
     for (row, line) in frame.iter().enumerate() {
         if line.text.is_empty() { continue; }
         queue!(out, cursor::MoveTo(0, row as u16))?;
         match line.tone {
-            Tone::Time => queue!(out,
-                style::SetAttribute(style::Attribute::Bold),
-                style::Print(&line.text),
-                style::SetAttribute(style::Attribute::Reset))?,
+            Tone::Time => {
+                queue!(out, style::SetAttribute(style::Attribute::Bold), style::Print(&line.text))?;
+                reset(out, bg)?;
+            }
             Tone::Normal => queue!(out, style::Print(&line.text))?,
             // The picture's own colours; it was padded with spaces to centre it.
             Tone::Art => {
@@ -442,13 +459,14 @@ fn draw(out: &mut impl Write, frame: &Frame) -> io::Result<()> {
                 for &(colour, bold, text) in line.spans {
                     if colour != 0 { queue!(out, style::SetForegroundColor(style::Color::AnsiValue(colour)))?; }
                     if bold { queue!(out, style::SetAttribute(style::Attribute::Bold))?; }
-                    queue!(out, style::Print(text), style::SetAttribute(style::Attribute::Reset), style::ResetColor)?;
+                    queue!(out, style::Print(text))?;
+                    reset(out, bg)?;
                 }
             }
-            Tone::Dim => queue!(out,
-                style::SetForegroundColor(style::Color::DarkGrey),
-                style::Print(&line.text),
-                style::ResetColor)?,
+            Tone::Dim => {
+                queue!(out, style::SetForegroundColor(style::Color::DarkGrey), style::Print(&line.text))?;
+                reset(out, bg)?;
+            }
         }
     }
     out.flush()
@@ -467,7 +485,7 @@ impl Screen {
 
 impl Drop for Screen {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), cursor::Show, terminal::LeaveAlternateScreen);
+        let _ = execute!(io::stdout(), style::ResetColor, cursor::Show, terminal::LeaveAlternateScreen);
         let _ = terminal::disable_raw_mode();
     }
 }
@@ -475,6 +493,7 @@ impl Drop for Screen {
 /// Run until Ctrl-C, or until the terminal goes away (Mado closes the pane).
 pub fn run(cfg: &ClockConfig, weather: Arc<Mutex<Option<WeatherData>>>) -> io::Result<()> {
     let fonts = Fonts::new(&cfg.terminal_font);
+    let bg = cfg.background_rgb().map(|[r, g, b]| style::Color::Rgb { r, g, b });
     let _screen = Screen::enter()?;
     let mut out = io::BufWriter::new(io::stdout());
     let mut last: Option<Frame> = None;
@@ -488,7 +507,7 @@ pub fn run(cfg: &ClockConfig, weather: Arc<Mutex<Option<WeatherData>>>) -> io::R
 
         let frame = layout(cols as usize, rows as usize, &time, &date, wx.as_ref(), &fonts);
         if last.as_ref() != Some(&frame) {
-            draw(&mut out, &frame)?;
+            draw(&mut out, &frame, cols, bg)?;
             last = Some(frame);
         }
 

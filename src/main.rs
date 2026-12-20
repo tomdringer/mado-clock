@@ -35,6 +35,10 @@ struct ClockConfig {
     /// picks the biggest that fits; "plain" draws normal text; or one of
     /// mono12, mono9, big, standard, slant, small, smblock, future, wideterm.
     terminal_font: String,
+    /// Background colour as a hex code: "#1e1e2e", "1e1e2e" or "#123".
+    /// Empty = the default (slate-900 in pixel mode, the pane's own
+    /// background in terminal mode).
+    background: String,
 }
 
 impl ClockConfig {
@@ -44,6 +48,18 @@ impl ClockConfig {
             .join(".config/mado/plugins/clock.toml");
         let content = std::fs::read_to_string(path).unwrap_or_default();
         toml::from_str(&content).unwrap_or_default()
+    }
+
+    /// The `background` setting as RGB, or None when unset or not a hex code
+    /// (an invalid one prints a warning and is ignored).
+    fn background_rgb(&self) -> Option<[u8; 3]> {
+        if self.background.trim().is_empty() { return None; }
+        let rgb = parse_hex_colour(&self.background);
+        if rgb.is_none() {
+            eprintln!("mado-clock: background '{}' is not a hex colour such as #1e1e2e; using the default",
+                      self.background);
+        }
+        rgb
     }
 
     fn time_fmt(&self) -> &str {
@@ -83,6 +99,20 @@ impl ClockConfig {
             }
         }
         false
+    }
+}
+
+/// Parse "#rrggbb", "rrggbb", "#rgb" or "rgb" (any case) into RGB.
+fn parse_hex_colour(s: &str) -> Option<[u8; 3]> {
+    let hex = s.trim();
+    let hex = hex.strip_prefix('#').unwrap_or(hex);
+    if !hex.chars().all(|c| c.is_ascii_hexdigit()) { return None; }
+    let nibble = |i: usize| u8::from_str_radix(&hex[i..i + 1], 16).ok();
+    let byte   = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    match hex.len() {
+        3 => Some([nibble(0)? * 17, nibble(1)? * 17, nibble(2)? * 17]),
+        6 => Some([byte(0)?, byte(2)?, byte(4)?]),
+        _ => None,
     }
 }
 
@@ -200,9 +230,9 @@ fn fetch_weather(url: &str, fahrenheit: bool) -> Option<WeatherData> {
 struct Canvas { pixels: Vec<u8>, w: usize, h: usize }
 
 impl Canvas {
-    fn new(w: usize, h: usize) -> Self {
+    fn new(w: usize, h: usize, bg: [u8; 4]) -> Self {
         let mut pixels = vec![0u8; w * h * 4];
-        for px in pixels.chunks_exact_mut(4) { px.copy_from_slice(&BG); }
+        for px in pixels.chunks_exact_mut(4) { px.copy_from_slice(&bg); }
         Canvas { pixels, w, h }
     }
 
@@ -332,6 +362,7 @@ fn run_pixel(cfg: &ClockConfig, weather: Arc<Mutex<Option<WeatherData>>>) {
         std::process::exit(1);
     });
     let sym_font = load_symbol_font();
+    let bg = cfg.background_rgb().map_or(BG, |[r, g, b]| [r, g, b, 255]);
 
     let dims: Arc<Mutex<(u32, u32)>> = Arc::new(Mutex::new((300, 400)));
 
@@ -367,7 +398,7 @@ fn run_pixel(cfg: &ClockConfig, weather: Arc<Mutex<Option<WeatherData>>>) {
         let sub_size   = (w as f32 * 0.085).clamp(10.0, 18.0);
         let icon_size  = (w as f32 * 0.40).clamp(44.0, 80.0); // Mono Nerd glyphs are narrow
 
-        let mut canvas = Canvas::new(w, h);
+        let mut canvas = Canvas::new(w, h, bg);
 
         // Time — centred
         let time_y = (h as f32 * 0.32) as usize;
@@ -408,6 +439,19 @@ mod tests {
     fn mode_follows_stdout_without_flags() {
         assert_eq!(pick_mode(&a(&[]), true),  Mode::Terminal);
         assert_eq!(pick_mode(&a(&[]), false), Mode::Pixel);
+    }
+
+    #[test]
+    fn parses_hex_colours() {
+        assert_eq!(parse_hex_colour("#1e1e2e"), Some([0x1e, 0x1e, 0x2e]));
+        assert_eq!(parse_hex_colour("1E1E2E"),  Some([0x1e, 0x1e, 0x2e]));
+        assert_eq!(parse_hex_colour(" #fff "),  Some([255, 255, 255]));
+        assert_eq!(parse_hex_colour("#a0c"),    Some([0xaa, 0x00, 0xcc]));
+        assert_eq!(parse_hex_colour("#12345"),  None);
+        assert_eq!(parse_hex_colour("#gggggg"), None);
+        assert_eq!(parse_hex_colour("red"),     None);
+        assert_eq!(parse_hex_colour("#"),       None);
+        assert_eq!(parse_hex_colour("#+1+2+3"), None);
     }
 
     #[test]
