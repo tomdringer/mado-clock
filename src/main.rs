@@ -1,4 +1,15 @@
-// mado-clock — pixel plugin for Mado sidebar
+// mado-clock — clock, date and weather for the Mado sidebar.
+//
+// Two ways to draw it:
+//   * pixel mode: RGBA frames over the Mado pixel plugin protocol
+//     (`kind = "pixel"` in Mado's config.toml).
+//   * terminal mode: text with large figlet digits, for a Mado terminal plugin
+//     (any other `kind`) or any terminal.
+//
+// The mode is picked from stdout: a terminal means terminal mode, a pipe means
+// pixel mode. `--terminal` or `--pixel` overrides that.
+
+mod terminal;
 
 use std::io::{BufRead, BufReader, Write};
 use std::sync::{Arc, Mutex};
@@ -20,6 +31,10 @@ struct ClockConfig {
     date_format: String,
     /// "C", "F", or "" (auto-detect from system). Default: auto.
     temperature_unit: String,
+    /// Terminal mode only: large-text font for the time. "auto" (default)
+    /// picks the biggest that fits; "plain" draws normal text; or one of
+    /// mono12, mono9, big, standard, slant, small, smblock, future, wideterm.
+    terminal_font: String,
 }
 
 impl ClockConfig {
@@ -252,30 +267,70 @@ struct Event {
     height: Option<u32>,
 }
 
+// ── Mode ──────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, PartialEq, Eq)]
+enum Mode { Pixel, Terminal }
+
+/// `--terminal` / `--pixel` win; otherwise terminal mode when stdout is a terminal.
+fn pick_mode(args: &[String], stdout_is_tty: bool) -> Mode {
+    if args.iter().any(|a| a == "--terminal") { return Mode::Terminal; }
+    if args.iter().any(|a| a == "--pixel")    { return Mode::Pixel; }
+    if stdout_is_tty { Mode::Terminal } else { Mode::Pixel }
+}
+
+fn start_weather(cfg: &ClockConfig) -> Arc<Mutex<Option<WeatherData>>> {
+    let weather: Arc<Mutex<Option<WeatherData>>> = Arc::new(Mutex::new(None));
+    let shared     = Arc::clone(&weather);
+    let url        = cfg.weather_url();
+    let fahrenheit = cfg.use_fahrenheit();
+    std::thread::spawn(move || loop {
+        let fresh = fetch_weather(&url, fahrenheit);
+        // Keep the last good reading if a refresh fails.
+        if fresh.is_some() { *shared.lock().unwrap() = fresh; }
+        std::thread::sleep(Duration::from_secs(600));
+    });
+    weather
+}
+
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 fn main() {
-    let cfg = ClockConfig::load();
+    use std::io::IsTerminal;
 
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("mado-clock [--terminal | --pixel]\n\n\
+                  Without a flag, draws text when stdout is a terminal and\n\
+                  pixel frames otherwise. Settings: ~/.config/mado/plugins/clock.toml");
+        return;
+    }
+
+    let cfg     = ClockConfig::load();
+    let weather = start_weather(&cfg);
+
+    match pick_mode(&args, std::io::stdout().is_terminal()) {
+        Mode::Terminal => {
+            if let Err(e) = terminal::run(&cfg, weather) {
+                // A closed pane (EIO / broken pipe) is a normal way to stop.
+                if !matches!(e.kind(), std::io::ErrorKind::BrokenPipe) && e.raw_os_error() != Some(5) {
+                    eprintln!("mado-clock: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Mode::Pixel => run_pixel(&cfg, weather),
+    }
+}
+
+fn run_pixel(cfg: &ClockConfig, weather: Arc<Mutex<Option<WeatherData>>>) {
     let font = load_system_font().unwrap_or_else(|| {
         eprintln!("mado-clock: no system font found");
         std::process::exit(1);
     });
     let sym_font = load_symbol_font();
 
-    let dims:    Arc<Mutex<(u32, u32)>>          = Arc::new(Mutex::new((300, 400)));
-    let weather: Arc<Mutex<Option<WeatherData>>> = Arc::new(Mutex::new(None));
-
-    // Weather refresh thread
-    {
-        let weather    = Arc::clone(&weather);
-        let url        = cfg.weather_url();
-        let fahrenheit = cfg.use_fahrenheit();
-        std::thread::spawn(move || loop {
-            *weather.lock().unwrap() = fetch_weather(&url, fahrenheit);
-            std::thread::sleep(Duration::from_secs(600));
-        });
-    }
+    let dims: Arc<Mutex<(u32, u32)>> = Arc::new(Mutex::new((300, 400)));
 
     // Stdin event listener
     {
@@ -337,5 +392,24 @@ fn main() {
 
         canvas.write_frame(&mut out);
         std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a(v: &[&str]) -> Vec<String> { v.iter().map(|s| s.to_string()).collect() }
+
+    #[test]
+    fn mode_follows_stdout_without_flags() {
+        assert_eq!(pick_mode(&a(&[]), true),  Mode::Terminal);
+        assert_eq!(pick_mode(&a(&[]), false), Mode::Pixel);
+    }
+
+    #[test]
+    fn flags_override_detection() {
+        assert_eq!(pick_mode(&a(&["--terminal"]), false), Mode::Terminal);
+        assert_eq!(pick_mode(&a(&["--pixel"]), true),     Mode::Pixel);
     }
 }
