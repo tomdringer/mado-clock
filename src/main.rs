@@ -39,31 +39,82 @@ struct ClockConfig {
     /// Empty = the default (slate-900 in pixel mode, the pane's own
     /// background in terminal mode).
     background: String,
+    /// Problems found in clock.toml, shown in the pane (not a setting).
+    #[serde(skip)]
+    warnings: Vec<String>,
 }
+
+/// Every setting clock.toml accepts.
+const KNOWN_KEYS: &[&str] = &[
+    "time_format", "location", "date_format", "temperature_unit", "terminal_font", "background",
+];
 
 impl ClockConfig {
     fn load() -> Self {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
         let path = std::path::Path::new(&home)
             .join(".config/mado/plugins/clock.toml");
-        let content = std::fs::read_to_string(path).unwrap_or_default();
-        toml::from_str(&content).unwrap_or_default()
+        let cfg = match std::fs::read_to_string(&path) {
+            Ok(content) => Self::parse(&content),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(e) => Self { warnings: vec![format!("can't read clock.toml: {e}")], ..Self::default() },
+        };
+        for w in &cfg.warnings { eprintln!("mado-clock: {w}"); }
+        cfg
     }
 
-    /// The `background` setting as RGB, or None when unset or not a hex code
-    /// (an invalid one prints a warning and is ignored).
-    fn background_rgb(&self) -> Option<[u8; 3]> {
-        if self.background.trim().is_empty() { return None; }
-        let rgb = parse_hex_colour(&self.background);
-        if rgb.is_none() {
-            eprintln!("mado-clock: background '{}' is not a hex colour such as #1e1e2e; using the default",
-                      self.background);
+    /// Read clock.toml's text. Never fails: problems become `warnings`, and a
+    /// file that can't be read as settings gives the defaults.
+    fn parse(content: &str) -> Self {
+        let table: toml::Table = match content.parse() {
+            Ok(t) => t,
+            Err(e) => return Self { warnings: vec![toml_error(content, &e)], ..Self::default() },
+        };
+        let mut warnings: Vec<String> = table.keys()
+            .filter(|k| !KNOWN_KEYS.contains(&k.as_str()))
+            .map(|k| match closest_key(k) {
+                Some(known) => format!("clock.toml: unknown setting '{k}', did you mean '{known}'?"),
+                None        => format!("clock.toml: unknown setting '{k}'"),
+            })
+            .collect();
+        let mut cfg: Self = match toml::from_str(content) {
+            Ok(c) => c,
+            Err(e) => return Self { warnings: vec![toml_error(content, &e)], ..Self::default() },
+        };
+        warnings.extend(cfg.value_warnings());
+        cfg.warnings = warnings;
+        cfg
+    }
+
+    /// Warnings for settings whose value isn't one the clock understands.
+    fn value_warnings(&self) -> Vec<String> {
+        let mut w = Vec::new();
+        if !self.background.trim().is_empty() && parse_hex_colour(&self.background).is_none() {
+            w.push(format!("clock.toml: background '{}' is not a hex colour such as \"#1e1e2e\"; \
+                            using the default", self.background));
         }
-        rgb
+        if !matches!(self.time_format.trim().to_lowercase().as_str(), "" | "12h" | "12hr" | "24h" | "24hr") {
+            w.push(format!("clock.toml: time_format '{}' should be \"12h\" or \"24h\"; using 24h",
+                           self.time_format));
+        }
+        if !matches!(self.temperature_unit.trim().to_uppercase().as_str(), "" | "C" | "F") {
+            w.push(format!("clock.toml: temperature_unit '{}' should be \"C\" or \"F\"; detecting it instead",
+                           self.temperature_unit));
+        }
+        let font = self.terminal_font.trim().to_lowercase();
+        if !(font.is_empty() || font == "auto" || font == "plain" || terminal::FONT_NAMES.contains(&font.as_str())) {
+            w.push(format!("clock.toml: unknown terminal_font '{}'; using auto", self.terminal_font));
+        }
+        w
+    }
+
+    /// The `background` setting as RGB, or None when unset or not a hex code.
+    fn background_rgb(&self) -> Option<[u8; 3]> {
+        parse_hex_colour(&self.background)
     }
 
     fn time_fmt(&self) -> &str {
-        if self.time_format == "12h" { "%I:%M %p" } else { "%H:%M" }
+        if self.time_format.trim().to_lowercase().starts_with("12") { "%I:%M %p" } else { "%H:%M" }
     }
 
     fn date_fmt(&self) -> &str {
@@ -102,6 +153,41 @@ impl ClockConfig {
     }
 }
 
+/// A TOML error as one line: what is wrong and on which line of clock.toml.
+fn toml_error(content: &str, e: &toml::de::Error) -> String {
+    let at = e.span().map(|s| {
+        let line = content[..s.start.min(content.len())].matches('\n').count() + 1;
+        format!(" on line {line}")
+    }).unwrap_or_default();
+    format!("clock.toml: {}{at}; using the defaults", e.message().trim().trim_end_matches('.'))
+}
+
+/// The known setting a mistyped key was most likely meant to be.
+fn closest_key(key: &str) -> Option<&'static str> {
+    let key = key.to_lowercase();
+    KNOWN_KEYS.iter()
+        .map(|&k| (edit_distance(&key, k), k))
+        .filter(|&(d, k)| d <= 2.max(k.len() / 3))
+        .min()
+        .map(|(_, k)| k)
+}
+
+/// Levenshtein distance between two strings, counted in chars.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, &cb) in b.iter().enumerate() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != cb)).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
 /// Parse "#rrggbb", "rrggbb", "#rgb" or "rgb" (any case) into RGB.
 fn parse_hex_colour(s: &str) -> Option<[u8; 3]> {
     let hex = s.trim();
@@ -122,6 +208,7 @@ const BG:   [u8; 4] = [15,  23,  42,  255]; // slate-900
 const TIME: [u8; 4] = [248, 250, 252, 255]; // slate-50
 const DATE: [u8; 4] = [148, 163, 184, 255]; // slate-400
 const DIM:  [u8; 4] = [71,  85,  105, 255]; // slate-600
+const WARN: [u8; 4] = [251, 191, 36,  255]; // amber-400
 
 // ── Font loading ──────────────────────────────────────────────────────────────
 
@@ -281,6 +368,22 @@ impl Canvas {
         self.text(font, text, size, x, y, color);
     }
 
+    /// Split `text` into lines no wider than the canvas, breaking at spaces.
+    fn wrap(font: &fontdue::Font, text: &str, size: f32, max_w: usize) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        for word in text.split_whitespace() {
+            let next = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+            if cur.is_empty() || Self::measure(font, &next, size) <= max_w {
+                cur = next;
+            } else {
+                lines.push(std::mem::replace(&mut cur, word.to_string()));
+            }
+        }
+        if !cur.is_empty() { lines.push(cur); }
+        lines
+    }
+
     fn write_frame(&self, out: &mut impl Write) {
         out.write_all(b"MADO").unwrap();
         out.write_all(&(self.w as u32).to_le_bytes()).unwrap();
@@ -424,6 +527,22 @@ fn run_pixel(cfg: &ClockConfig, weather: Arc<Mutex<Option<WeatherData>>>) {
             canvas.text_centered(&font, &wx.loc, sub_size, loc_y, DIM);
         }
 
+        // clock.toml warnings, wrapped, along the bottom.
+        if !cfg.warnings.is_empty() {
+            let size   = (sub_size * 0.85).max(10.0);
+            let line_h = (size * 1.35) as usize;
+            let lines: Vec<String> = cfg.warnings.iter()
+                .flat_map(|t| Canvas::wrap(&font, t, size, w.saturating_sub(16)))
+                .take((h / 2) / line_h.max(1))
+                .collect();
+            // Baselines, last line a little above the bottom edge.
+            let last = h.saturating_sub((size * 0.6) as usize);
+            for (i, l) in lines.iter().enumerate() {
+                let y = last.saturating_sub((lines.len() - 1 - i) * line_h);
+                canvas.text_centered(&font, l, size, y, WARN);
+            }
+        }
+
         canvas.write_frame(&mut out);
         std::thread::sleep(Duration::from_secs(1));
     }
@@ -452,6 +571,65 @@ mod tests {
         assert_eq!(parse_hex_colour("red"),     None);
         assert_eq!(parse_hex_colour("#"),       None);
         assert_eq!(parse_hex_colour("#+1+2+3"), None);
+    }
+
+    #[test]
+    fn good_settings_give_no_warnings() {
+        let c = ClockConfig::parse("location = \"Heathrow\"\nbackground = \"#1e1e2e\"\n\
+                                    temperature_unit = \"C\"\ntime_format = \"24hr\"\n");
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        assert_eq!(c.location, "Heathrow");
+        assert_eq!(c.time_fmt(), "%H:%M");
+    }
+
+    #[test]
+    fn missing_file_text_is_quiet() {
+        assert!(ClockConfig::parse("").warnings.is_empty());
+    }
+
+    #[test]
+    fn unknown_key_suggests_the_known_one() {
+        let c = ClockConfig::parse("cation = \"Heathrow\"\nbackground = \"#000\"\n");
+        assert_eq!(c.warnings, ["clock.toml: unknown setting 'cation', did you mean 'location'?"]);
+        assert_eq!(c.background, "#000", "the other settings still apply");
+    }
+
+    #[test]
+    fn unknown_key_with_no_close_match() {
+        let c = ClockConfig::parse("zzz = 1\n");
+        assert_eq!(c.warnings, ["clock.toml: unknown setting 'zzz'"]);
+    }
+
+    #[test]
+    fn syntax_error_names_the_line_and_uses_defaults() {
+        let c = ClockConfig::parse("location = \"Heathrow\"\nbackground = #1e1e2e\n");
+        assert_eq!(c.warnings.len(), 1);
+        assert!(c.warnings[0].contains("line 2") && c.warnings[0].ends_with("using the defaults"),
+                "{}", c.warnings[0]);
+        assert_eq!(c.location, "");
+    }
+
+    #[test]
+    fn wrong_type_is_reported() {
+        let c = ClockConfig::parse("location = 5\n");
+        assert_eq!(c.warnings.len(), 1);
+        assert!(c.warnings[0].contains("line 1"), "{}", c.warnings[0]);
+    }
+
+    #[test]
+    fn bad_values_are_reported() {
+        let c = ClockConfig::parse("background = \"red\"\ntime_format = \"13h\"\n\
+                                    temperature_unit = \"K\"\nterminal_font = \"comic\"\n");
+        assert_eq!(c.warnings.len(), 4, "{:?}", c.warnings);
+        assert!(c.background_rgb().is_none());
+    }
+
+    #[test]
+    fn twelve_hour_spellings() {
+        for f in ["12h", "12hr", "12H"] {
+            let c = ClockConfig { time_format: f.into(), ..ClockConfig::default() };
+            assert_eq!(c.time_fmt(), "%I:%M %p");
+        }
     }
 
     #[test]

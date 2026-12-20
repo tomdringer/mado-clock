@@ -81,10 +81,8 @@ impl Fonts {
             "" | "auto" => AUTO_FONTS.to_vec(),
             "plain"     => Vec::new(),
             n if FONT_NAMES.contains(&n) => vec![n],
-            other => {
-                eprintln!("mado-clock: unknown terminal_font '{other}', using auto");
-                AUTO_FONTS.to_vec()
-            }
+            // An unknown name is reported with the other clock.toml warnings.
+            _ => AUTO_FONTS.to_vec(),
         };
         Fonts { fonts: names.into_iter().filter_map(BigFont::load).collect() }
     }
@@ -271,7 +269,7 @@ fn art_text(spans: &[Span]) -> String { spans.iter().map(|s| s.2).collect() }
 // ── Layout ────────────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tone { Time, Art, Normal, Dim }
+pub enum Tone { Time, Art, Normal, Dim, Warn }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Line { pub text: String, pub tone: Tone, pub spans: &'static [Span] }
@@ -422,6 +420,24 @@ fn layout_with(cols: usize, rows: usize, time: &str, date: &str,
     Some(frame)
 }
 
+/// The clock with clock.toml's warnings at the bottom of the pane. They take
+/// at most half the rows; the clock is laid out in what is left.
+pub fn screen(cols: usize, rows: usize, time: &str, date: &str, weather: Option<&WeatherData>,
+              fonts: &Fonts, warnings: &[String]) -> Frame {
+    if cols == 0 || rows == 0 { return Vec::new(); }
+    let mut notes: Vec<Line> = warnings.iter()
+        .flat_map(|w| wrap(w, cols))
+        .map(|text| Line::new(text, Tone::Warn))
+        .collect();
+    notes.truncate(rows / 2);
+    let mut frame = layout(cols, rows - notes.len(), time, date, weather, fonts);
+    if !notes.is_empty() {
+        frame.resize(rows - notes.len(), Line::new("", Tone::Normal));
+        frame.extend(notes);
+    }
+    frame
+}
+
 // ── Drawing ───────────────────────────────────────────────────────────────────
 
 /// Clear attributes and colours. A reset clears the background too, so put
@@ -462,6 +478,10 @@ fn draw(out: &mut impl Write, frame: &Frame, cols: u16, bg: Option<style::Color>
                     queue!(out, style::Print(text))?;
                     reset(out, bg)?;
                 }
+            }
+            Tone::Warn => {
+                queue!(out, style::SetForegroundColor(style::Color::Yellow), style::Print(&line.text))?;
+                reset(out, bg)?;
             }
             Tone::Dim => {
                 queue!(out, style::SetForegroundColor(style::Color::DarkGrey), style::Print(&line.text))?;
@@ -505,7 +525,7 @@ pub fn run(cfg: &ClockConfig, weather: Arc<Mutex<Option<WeatherData>>>) -> io::R
         let date = now.format(cfg.date_fmt()).to_string();
         let wx   = weather.lock().unwrap().clone();
 
-        let frame = layout(cols as usize, rows as usize, &time, &date, wx.as_ref(), &fonts);
+        let frame = screen(cols as usize, rows as usize, &time, &date, wx.as_ref(), &fonts, &cfg.warnings);
         if last.as_ref() != Some(&frame) {
             draw(&mut out, &frame, cols, bg)?;
             last = Some(frame);
@@ -544,6 +564,31 @@ mod tests {
     fn split_suffix_handles_12h_and_24h() {
         assert_eq!(split_suffix("14:30"), ("14:30", None));
         assert_eq!(split_suffix("02:30 PM"), ("02:30", Some("PM")));
+    }
+
+    #[test]
+    fn warnings_sit_at_the_bottom() {
+        let warn = vec!["clock.toml: unknown setting 'cation', did you mean 'location'?".to_string()];
+        let f = screen(30, 20, "14:32", "Friday, 11 December", None, &Fonts::new("auto"), &warn);
+        assert_eq!(f.len(), 20);
+        let notes: Vec<&Line> = f.iter().filter(|l| l.tone == Tone::Warn).collect();
+        assert!(notes.len() >= 2, "long warning wraps");
+        assert_eq!(f.last().unwrap().tone, Tone::Warn);
+        assert!(f.iter().any(|l| l.tone == Tone::Time), "clock still drawn");
+    }
+
+    #[test]
+    fn warnings_take_at_most_half_the_pane() {
+        let warn: Vec<String> = (0..20).map(|i| format!("warning {i}")).collect();
+        let f = screen(30, 10, "14:32", "Fri", None, &Fonts::new("auto"), &warn);
+        assert_eq!(f.iter().filter(|l| l.tone == Tone::Warn).count(), 5);
+    }
+
+    #[test]
+    fn no_warnings_is_the_plain_layout() {
+        let fonts = Fonts::new("auto");
+        assert_eq!(screen(30, 20, "14:32", "Fri", None, &fonts, &[]),
+                   layout(30, 20, "14:32", "Fri", None, &fonts));
     }
 
     #[test]
