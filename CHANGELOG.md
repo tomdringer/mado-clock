@@ -3,6 +3,23 @@
 All notable changes to mado-clock are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.9] - 2026-12-20
+
+### Added
+- Warnings for problems in `clock.toml`, shown in amber at the bottom of the
+  pane in both modes and printed to stderr:
+  - an unknown setting, with the setting it was probably meant to be
+    (`unknown setting 'cation', did you mean 'location'?`); the other
+    settings still apply
+  - a file that isn't valid TOML, or a value of the wrong type, with the line
+    number; the clock then uses its defaults, as before
+  - a value the clock doesn't understand for `background`, `time_format`,
+    `temperature_unit` or `terminal_font`
+
+### Fixed
+- `time_format = "12hr"` now gives the 12-hour clock (only `"12h"` did);
+  `"24hr"` is accepted for the 24-hour clock without a warning
+
 ## [0.2.8] - 2026-12-20
 
 ### Added
@@ -35,6 +52,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Security
 - Each release publishes SHA256 checksums alongside the binaries
 
+[0.2.9]: https://github.com/tomdringer/mado-clock/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/tomdringer/mado-clock/compare/v0.2.7...v0.2.8
 [0.2.7]: https://github.com/tomdringer/mado-clock/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/tomdringer/mado-clock/compare/v0.2.5...v0.2.6
