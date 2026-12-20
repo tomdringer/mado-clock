@@ -168,6 +168,8 @@ fn weather_icon(code: &str) -> &'static str {
 #[derive(Clone)]
 struct WeatherData {
     icon: &'static str,
+    /// Multi-line ASCII picture of the weather, for terminal mode.
+    art:  terminal::Art,
     temp: String,
     loc:  String,
 }
@@ -187,6 +189,7 @@ fn fetch_weather(url: &str, fahrenheit: bool) -> Option<WeatherData> {
     };
     Some(WeatherData {
         icon: weather_icon(&cond.weatherCode),
+        art:  terminal::weather_art(cond.weatherCode.parse().unwrap_or(0)),
         temp,
         loc:  area.area_name.into_iter().next().map(|s| s.value).unwrap_or_default(),
     })
