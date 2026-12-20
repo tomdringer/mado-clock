@@ -55,6 +55,12 @@ jobs:
         with:
           merge-multiple: true
           pattern: 'mado-clock-*'
+      - name: Checksums
+        run: |
+          for f in mado-clock-*; do sha256sum "$f" > "$f.sha256"; done
+          sha256sum mado-clock-* | grep -v '\.sha256$' > SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
-          files: mado-clock-*
+          files: |
+            mado-clock-*
+            SHA256SUMS
