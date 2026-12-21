@@ -122,11 +122,20 @@ impl ClockConfig {
     }
 
     fn weather_url(&self) -> String {
-        if self.location.is_empty() {
+        let location = self.location.trim();
+        if location.is_empty() {
             "https://wttr.in/?format=j1".into()
         } else {
-            format!("https://wttr.in/{}?format=j1", self.location)
+            format!("https://wttr.in/{}?format=j1", encode_location(location))
         }
+    }
+
+    /// The name to show under the weather: `location` as typed, when set.
+    /// None means show wttr.in's nearest area (the location was guessed from
+    /// the IP address, so the user has no name of their own for it).
+    fn location_label(&self) -> Option<String> {
+        let location = self.location.trim();
+        (!location.is_empty()).then(|| location.to_string())
     }
 
     /// Returns true if Fahrenheit should be used.
@@ -151,6 +160,26 @@ impl ClockConfig {
         }
         false
     }
+}
+
+/// `location` as it goes in a wttr.in URL. Spaces become `+`, which wttr.in
+/// reads as spaces ("Windsor, UK", "New York"); characters that are safe in a
+/// URL path stay, including wttr.in's `~` (landmark) and `@` (domain)
+/// prefixes; anything else, such as `/`, `?` or the "ã" in "São Paulo", is
+/// percent-encoded as UTF-8.
+fn encode_location(location: &str) -> String {
+    let mut out = String::new();
+    for word in location.split_whitespace() {
+        if !out.is_empty() { out.push('+'); }
+        for b in word.bytes() {
+            if b.is_ascii_alphanumeric() || b"-_.~,+@".contains(&b) {
+                out.push(b as char);
+            } else {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        }
+    }
+    out
 }
 
 /// A TOML error as one line: what is wrong and on which line of clock.toml.
@@ -419,9 +448,15 @@ fn start_weather(cfg: &ClockConfig) -> Arc<Mutex<Option<WeatherData>>> {
     let weather: Arc<Mutex<Option<WeatherData>>> = Arc::new(Mutex::new(None));
     let shared     = Arc::clone(&weather);
     let url        = cfg.weather_url();
+    let label      = cfg.location_label();
     let fahrenheit = cfg.use_fahrenheit();
     std::thread::spawn(move || loop {
-        let fresh = fetch_weather(&url, fahrenheit);
+        let fresh = fetch_weather(&url, fahrenheit).map(|mut w| {
+            // Show the place the user asked for, not wttr.in's nearest
+            // district ("Windsor, UK" rather than "Clewer New Town").
+            if let Some(label) = &label { w.loc = label.clone(); }
+            w
+        });
         // Keep the last good reading if a refresh fails.
         if fresh.is_some() { *shared.lock().unwrap() = fresh; }
         std::thread::sleep(Duration::from_secs(600));
@@ -571,6 +606,44 @@ mod tests {
         assert_eq!(parse_hex_colour("red"),     None);
         assert_eq!(parse_hex_colour("#"),       None);
         assert_eq!(parse_hex_colour("#+1+2+3"), None);
+    }
+
+    fn url_for(location: &str) -> String {
+        ClockConfig { location: location.into(), ..ClockConfig::default() }.weather_url()
+    }
+
+    #[test]
+    fn spaces_in_location_become_plus() {
+        assert_eq!(url_for("Windsor, UK"), "https://wttr.in/Windsor,+UK?format=j1");
+        assert_eq!(url_for("New York"),    "https://wttr.in/New+York?format=j1");
+        assert_eq!(url_for("  New   York "), "https://wttr.in/New+York?format=j1");
+    }
+
+    #[test]
+    fn location_keeps_safe_characters() {
+        assert_eq!(url_for("Windsor,UK"),     "https://wttr.in/Windsor,UK?format=j1");
+        assert_eq!(url_for("New+York"),       "https://wttr.in/New+York?format=j1");
+        assert_eq!(url_for("~Eiffel Tower"),  "https://wttr.in/~Eiffel+Tower?format=j1");
+        assert_eq!(url_for("LHR"),            "https://wttr.in/LHR?format=j1");
+    }
+
+    #[test]
+    fn location_encodes_everything_else() {
+        assert_eq!(url_for("São Paulo"), "https://wttr.in/S%C3%A3o+Paulo?format=j1");
+        assert_eq!(url_for("a/b?c#d"),   "https://wttr.in/a%2Fb%3Fc%23d?format=j1");
+    }
+
+    #[test]
+    fn empty_location_lets_wttr_guess() {
+        assert_eq!(url_for(""),    "https://wttr.in/?format=j1");
+        assert_eq!(url_for("   "), "https://wttr.in/?format=j1");
+    }
+
+    #[test]
+    fn label_is_the_location_as_typed() {
+        let c = |l: &str| ClockConfig { location: l.into(), ..ClockConfig::default() }.location_label();
+        assert_eq!(c(" Windsor, UK ").as_deref(), Some("Windsor, UK"));
+        assert_eq!(c(""), None, "guessed location: show wttr.in's area name");
     }
 
     #[test]

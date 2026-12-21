@@ -44,7 +44,7 @@ background       = "#1e1e2e"
 
 | Setting | Values | Default | Mode |
 |---|---|---|---|
-| `location` | A town, city or airport code, e.g. `"London"`, `"Windsor,UK"`, `"LHR"`. Use `+` for spaces: `"New+York"` | Guessed from your IP address | Both |
+| `location` | A town, city or airport code, e.g. `"London"`, `"Windsor, UK"`, `"New York"`, `"LHR"` | Guessed from your IP address | Both |
 | `time_format` | `"24h"` or `"12h"` (`"24hr"` and `"12hr"` work too) | `"24h"` | Both |
 | `date_format` | A [strftime](https://docs.rs/chrono/latest/chrono/format/strftime/index.html) pattern, e.g. `"%a %-d %b %Y"` | `"%A, %-d %B"` (Monday, 21 December) | Both |
 | `temperature_unit` | `"C"` or `"F"` | macOS: your system setting. Elsewhere: `"C"` | Both |
@@ -56,13 +56,13 @@ background       = "#1e1e2e"
 If `location` is empty, wttr.in guesses where you are from your IP address.
 On a VPN, a proxy or mobile data that guess can be a long way off, so set it.
 
-Write spaces as `+`. `"New York"` gets no weather at all, and `"New_York"`
-finds somewhere else entirely.
+Add the country when a name is shared: `"Windsor"` is Windsor, Ontario, so
+use `"Windsor, UK"`. Spaces and accents are fine (`"New York"`,
+`"São Paulo"`), and wttr.in's extras work too: `"~Eiffel Tower"` looks up a
+landmark.
 
-Add the country when a name is shared: `"Windsor"` is Windsor, Ontario, so use
-`"Windsor,UK"`. The name the clock shows is wttr.in's nearest named area, so it
-can be a district rather than the town you typed (`"Windsor,UK"` shows as
-Clewer New Town).
+The clock shows your `location` as you wrote it. When it guesses from your IP
+address, it shows the name of the nearest area wttr.in found.
 
 ### Fonts
 
