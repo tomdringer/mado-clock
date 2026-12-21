@@ -3,7 +3,7 @@
 All notable changes to mado-clock are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.2.10] - 2026-12-21
 
 ### Added
 - A README listing every `clock.toml` setting
@@ -72,6 +72,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Security
 - Each release publishes SHA256 checksums alongside the binaries
 
+[0.2.10]: https://github.com/tomdringer/mado-clock/compare/v0.2.9...v0.2.10
 [0.2.9]: https://github.com/tomdringer/mado-clock/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/tomdringer/mado-clock/compare/v0.2.7...v0.2.8
 [0.2.7]: https://github.com/tomdringer/mado-clock/compare/v0.2.6...v0.2.7
