@@ -3,6 +3,15 @@
 All notable changes to mado-clock are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Security
+- `zip` updated from 0.6.6, which has known vulnerabilities, to 9.10.0.
+  figlet-rs 1.0.0 (the latest release) pins zip 0.6, so mado-clock now
+  builds a vendored copy of figlet-rs that depends on zip 9.7.1 or later
+  (`vendor/figlet-rs`, see `VENDORED.md` there). zip was only ever used to
+  unpack figlet-rs's own built-in fonts
+
 ## [0.2.9] - 2026-12-20
 
 ### Added
