@@ -11,3 +11,9 @@ fontdue    = "0.9"
 serde      = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml       = "0.8"
+
+# figlet-rs 1.0.0 pins zip 0.6, which has known vulnerabilities. Use a vendored
+# copy that depends on zip 9.7.1 until upstream releases a fix; see
+# vendor/figlet-rs/VENDORED.md.
+[patch.crates-io]
+figlet-rs = { path = "vendor/figlet-rs" }
