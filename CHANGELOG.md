@@ -5,6 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- A README listing every `clock.toml` setting
+
+### Fixed
+- A `location` with spaces gets weather: `"Windsor, UK"` and `"New York"`
+  used to get none, because the space broke the request. Spaces are sent as
+  `+`, and other characters are encoded, so `"São Paulo"` works too
+- The clock shows your `location` as you wrote it, instead of wttr.in's
+  nearest district (`"Windsor, UK"` showed as Clewer New Town). With no
+  `location`, it still shows the area wttr.in found
+
 ### Security
 - `zip` updated from 0.6.6, which has known vulnerabilities, to 9.10.0.
   figlet-rs 1.0.0 (the latest release) pins zip 0.6, so mado-clock now
